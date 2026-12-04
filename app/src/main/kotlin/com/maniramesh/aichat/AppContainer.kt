@@ -38,8 +38,9 @@ class AppContainer(context: Context) {
             },
         )
         .connectTimeout(15, TimeUnit.SECONDS)
-        // AI replies can take a while to generate.
-        .readTimeout(60, TimeUnit.SECONDS)
+        // AI replies can take a while. The backend gives up on the AI after about 80 s
+        // (40 s timeout, one retry), so wait a little longer than that.
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private val api: ChatApi = Retrofit.Builder()
