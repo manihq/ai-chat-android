@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -23,6 +26,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PermanentDrawerSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -41,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,12 +65,14 @@ fun ChatScreen(viewModel: ChatViewModel, userName: String?, onLogout: () -> Unit
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     var conversationToDelete by remember { mutableStateOf<ConversationDto?>(null) }
+    var conversationToRename by remember { mutableStateOf<ConversationDto?>(null) }
 
     val sidebar: @Composable () -> Unit = {
         ChatHistorySidebar(
             conversations = state.conversations,
             selectedId = state.selectedConversationId,
             isLoading = state.isLoadingConversations,
+            loadFailed = state.conversationsFailed,
             userName = userName,
             onNewChat = {
                 viewModel.startNewChat()
@@ -75,7 +82,9 @@ fun ChatScreen(viewModel: ChatViewModel, userName: String?, onLogout: () -> Unit
                 viewModel.openConversation(conversation.id)
                 scope.launch { drawerState.close() }
             },
+            onRename = { conversationToRename = it },
             onDelete = { conversationToDelete = it },
+            onRetry = viewModel::loadConversations,
             onLogout = onLogout,
         )
     }
@@ -89,6 +98,7 @@ fun ChatScreen(viewModel: ChatViewModel, userName: String?, onLogout: () -> Unit
             onInputChange = viewModel::onInputChange,
             onSend = viewModel::sendMessage,
             onErrorShown = viewModel::errorShown,
+            onRetryMessages = viewModel::retryLoadMessages,
         )
     }
 
@@ -103,6 +113,17 @@ fun ChatScreen(viewModel: ChatViewModel, userName: String?, onLogout: () -> Unit
             drawerState = drawerState,
             drawerContent = { ModalDrawerSheet(Modifier.widthIn(max = 320.dp)) { sidebar() } },
             content = content,
+        )
+    }
+
+    conversationToRename?.let { conversation ->
+        RenameDialog(
+            currentTitle = conversation.title,
+            onDismiss = { conversationToRename = null },
+            onConfirm = { title ->
+                viewModel.renameConversation(conversation.id, title)
+                conversationToRename = null
+            },
         )
     }
 
@@ -134,6 +155,7 @@ private fun ChatContent(
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onErrorShown: () -> Unit,
+    onRetryMessages: () -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -187,7 +209,9 @@ private fun ChatContent(
                     .widthIn(max = 800.dp)
                     .fillMaxWidth(),
             ) {
-                if (state.messages.isEmpty() && !state.isLoadingMessages) {
+                if (state.messagesFailed) {
+                    LoadFailed(onRetry = onRetryMessages)
+                } else if (state.messages.isEmpty() && !state.isLoadingMessages) {
                     EmptyChat()
                 } else {
                     MessageList(messages = state.messages, isWaitingForReply = state.isWaitingForReply)
@@ -221,3 +245,46 @@ private fun EmptyChat() {
         )
     }
 }
+
+@Composable
+private fun LoadFailed(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text("Couldn't load this chat", style = MaterialTheme.typography.titleMedium)
+        Button(onClick = onRetry, modifier = Modifier.padding(top = 16.dp)) { Text("Try again") }
+    }
+}
+
+@Composable
+private fun RenameDialog(currentTitle: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var title by remember { mutableStateOf(currentTitle) }
+    val canSave = title.isNotBlank() && title.trim() != currentTitle
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename chat") },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { if (it.length <= MAX_TITLE_LENGTH) title = it },
+                singleLine = true,
+                label = { Text("Title") },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (canSave) onConfirm(title) }),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(title) }, enabled = canSave) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        },
+    )
+}
+
+/** Matches the backend's limit on conversation titles. */
+private const val MAX_TITLE_LENGTH = 200

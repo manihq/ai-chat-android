@@ -27,8 +27,12 @@ import androidx.compose.material.icons.automirrored.filled.ExitToApp
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,28 +44,41 @@ import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.maniramesh.aichat.data.remote.ConversationDto
+import kotlinx.coroutines.delay
 
 @Composable
 fun MessageList(messages: List<ChatMessage>, isWaitingForReply: Boolean) {
     val listState = rememberLazyListState()
     val itemCount = messages.size + if (isWaitingForReply) 1 else 0
+    var previousCount by remember { mutableIntStateOf(0) }
 
-    // Keep the newest message in view as messages arrive.
+    // Keep the newest message in view as messages arrive. Opening a chat jumps straight
+    // to the end; animating through a long history would be slow and dizzying.
     LaunchedEffect(itemCount) {
-        if (itemCount > 0) listState.animateScrollToItem(itemCount - 1)
+        if (itemCount > 0) {
+            if (previousCount == 0) listState.scrollToItem(itemCount - 1) else listState.animateScrollToItem(itemCount - 1)
+        }
+        previousCount = itemCount
     }
 
     LazyColumn(
@@ -96,15 +113,45 @@ fun MessageBubble(message: ChatMessage) {
                 .widthIn(max = if (isUser) 320.dp else 640.dp)
                 .alpha(if (message.isPending) 0.6f else 1f),
         ) {
-            // Lets users long-press to copy the AI's answer.
-            SelectionContainer {
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(horizontal = if (isUser) 16.dp else 4.dp, vertical = 10.dp),
-                )
+            Column {
+                // Long-press selects part of a message; the Copy button takes the whole answer.
+                SelectionContainer {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(horizontal = if (isUser) 16.dp else 4.dp, vertical = 10.dp),
+                    )
+                }
+                if (!isUser) CopyButton(message.text)
             }
         }
+    }
+}
+
+@Composable
+private fun CopyButton(text: String) {
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_000)
+            copied = false
+        }
+    }
+
+    TextButton(
+        onClick = {
+            clipboard.setText(AnnotatedString(text))
+            copied = true
+        },
+        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+    ) {
+        Text(
+            if (copied) "Copied" else "Copy",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -191,10 +238,13 @@ fun ChatHistorySidebar(
     conversations: List<ConversationDto>,
     selectedId: Int?,
     isLoading: Boolean,
+    loadFailed: Boolean,
     userName: String?,
     onNewChat: () -> Unit,
     onSelect: (ConversationDto) -> Unit,
+    onRename: (ConversationDto) -> Unit,
     onDelete: (ConversationDto) -> Unit,
+    onRetry: () -> Unit,
     onLogout: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize().padding(12.dp)) {
@@ -219,6 +269,11 @@ fun ChatHistorySidebar(
                 isLoading && conversations.isEmpty() ->
                     CircularProgressIndicator(Modifier.align(Alignment.TopCenter).padding(top = 24.dp))
 
+                loadFailed && conversations.isEmpty() -> Column(Modifier.padding(12.dp)) {
+                    Text("Couldn't load your chats", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    TextButton(onClick = onRetry, contentPadding = PaddingValues(0.dp)) { Text("Retry") }
+                }
+
                 conversations.isEmpty() -> Text(
                     "No chats yet",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -234,13 +289,11 @@ fun ChatHistorySidebar(
                             selected = conversation.id == selectedId,
                             onClick = { onSelect(conversation) },
                             badge = {
-                                IconButton(onClick = { onDelete(conversation) }) {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        contentDescription = "Delete ${conversation.title}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                                ConversationMenu(
+                                    title = conversation.title,
+                                    onRename = { onRename(conversation) },
+                                    onDelete = { onDelete(conversation) },
+                                )
                             },
                             colors = NavigationDrawerItemDefaults.colors(
                                 selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -264,6 +317,39 @@ fun ChatHistorySidebar(
             IconButton(onClick = onLogout) {
                 Icon(Icons.AutoMirrored.Filled.ExitToApp, contentDescription = "Log out")
             }
+        }
+    }
+}
+
+/** The "⋮" button on a chat in the sidebar, with Rename and Delete. */
+@Composable
+private fun ConversationMenu(title: String, onRename: () -> Unit, onDelete: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(
+                Icons.Filled.MoreVert,
+                contentDescription = "Options for $title",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(
+                text = { Text("Rename") },
+                leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    onRename()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
+                onClick = {
+                    expanded = false
+                    onDelete()
+                },
+            )
         }
     }
 }

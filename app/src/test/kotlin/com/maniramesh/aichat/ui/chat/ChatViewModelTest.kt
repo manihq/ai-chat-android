@@ -13,6 +13,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -95,15 +96,78 @@ class ChatViewModelTest {
         assertEquals(emptyList<ConversationDto>(), state.conversations)
     }
 
+    @Test
+    fun `renaming updates the title in the list`() {
+        repository.conversations += conversation(3, "Old title")
+        val viewModel = ChatViewModel(repository)
+        viewModel.openConversation(3)
+
+        viewModel.renameConversation(3, "  New title  ")
+
+        assertEquals("New title", viewModel.state.value.conversations.single().title)
+        assertEquals("New title", viewModel.state.value.selectedTitle)
+    }
+
+    @Test
+    fun `a failed rename keeps the old title and shows the error`() {
+        repository.conversations += conversation(3, "Old title")
+        repository.failRenameWith = "Conversation not found"
+        val viewModel = ChatViewModel(repository)
+
+        viewModel.renameConversation(3, "New title")
+
+        assertEquals("Old title", viewModel.state.value.conversations.single().title)
+        assertEquals("Conversation not found", viewModel.state.value.error)
+    }
+
+    @Test
+    fun `a failed chat list load can be retried`() {
+        repository.conversations += conversation(1, "Old chat")
+        repository.failConversations = true
+        val viewModel = ChatViewModel(repository)
+        assertTrue(viewModel.state.value.conversationsFailed)
+
+        repository.failConversations = false
+        viewModel.loadConversations()
+
+        assertFalse(viewModel.state.value.conversationsFailed)
+        assertEquals(listOf("Old chat"), viewModel.state.value.conversations.map { it.title })
+    }
+
+    @Test
+    fun `a chat that failed to load blocks sending until a retry succeeds`() {
+        repository.conversations += conversation(5, "Notes")
+        repository.failMessages = true
+        val viewModel = ChatViewModel(repository)
+        viewModel.openConversation(5)
+        viewModel.onInputChange("Hello")
+
+        assertTrue(viewModel.state.value.messagesFailed)
+        assertFalse(viewModel.state.value.canSend)
+        viewModel.sendMessage()
+        assertEquals(0, repository.sendCalls)
+
+        repository.failMessages = false
+        viewModel.retryLoadMessages()
+
+        assertFalse(viewModel.state.value.messagesFailed)
+        assertEquals(listOf("Earlier question"), viewModel.state.value.messages.map { it.text })
+        assertTrue(viewModel.state.value.canSend)
+    }
+
     private fun conversation(id: Int, title: String) = ConversationDto(id, title, NOW, NOW)
 
     private class FakeChatRepository : ChatRepository {
         val conversations = mutableListOf<ConversationDto>()
         var failSendWith: String? = null
+        var failRenameWith: String? = null
+        var failConversations = false
+        var failMessages = false
         var sendCalls = 0
         private var nextId = 1
 
-        override suspend fun conversations() = ApiResult.Success(conversations.toList())
+        override suspend fun conversations(): ApiResult<List<ConversationDto>> =
+            if (failConversations) ApiResult.Error("Can't reach the server.") else ApiResult.Success(conversations.toList())
 
         override suspend fun createConversation(): ApiResult<ConversationDto> {
             val created = ConversationDto(nextId++, "New chat", NOW, NOW)
@@ -111,12 +175,23 @@ class ChatViewModelTest {
             return ApiResult.Success(created)
         }
 
+        override suspend fun renameConversation(id: Int, title: String): ApiResult<ConversationDto> {
+            failRenameWith?.let { return ApiResult.Error(it, 404) }
+            val renamed = conversations.first { it.id == id }.copy(title = title)
+            conversations[conversations.indexOfFirst { it.id == id }] = renamed
+            return ApiResult.Success(renamed)
+        }
+
         override suspend fun deleteConversation(id: Int): ApiResult<Unit> {
             conversations.removeAll { it.id == id }
             return ApiResult.Success(Unit)
         }
 
-        override suspend fun messages(conversationId: Int) = ApiResult.Success(emptyList<MessageDto>())
+        override suspend fun messages(conversationId: Int): ApiResult<List<MessageDto>> = when {
+            failMessages -> ApiResult.Error("Can't reach the server.")
+            conversationId == 5 -> ApiResult.Success(listOf(MessageDto(50, "user", "Earlier question", NOW)))
+            else -> ApiResult.Success(emptyList())
+        }
 
         override suspend fun sendMessage(conversationId: Int, content: String): ApiResult<ChatResponse> {
             sendCalls++
