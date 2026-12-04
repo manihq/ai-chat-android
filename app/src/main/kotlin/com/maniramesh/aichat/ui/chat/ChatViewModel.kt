@@ -28,14 +28,19 @@ data class ChatUiState(
     val isLoadingConversations: Boolean = false,
     val isLoadingMessages: Boolean = false,
     val isWaitingForReply: Boolean = false,
+    /** The chat list couldn't be loaded; the sidebar offers a retry. */
+    val conversationsFailed: Boolean = false,
+    /** The open chat's messages couldn't be loaded; the screen offers a retry. */
+    val messagesFailed: Boolean = false,
     /** Shown once in a snackbar, then cleared with [ChatViewModel.errorShown]. */
     val error: String? = null,
 ) {
     val selectedTitle: String
         get() = conversations.firstOrNull { it.id == selectedConversationId }?.title ?: "New chat"
 
+    /** Sending waits until the open chat has loaded, so a reply can't be overwritten by the late history. */
     val canSend: Boolean
-        get() = input.isNotBlank() && !isWaitingForReply
+        get() = input.isNotBlank() && !isWaitingForReply && !isLoadingMessages && !messagesFailed
 }
 
 class ChatViewModel(private val repository: ChatRepository) : ViewModel() {
@@ -55,22 +60,34 @@ class ChatViewModel(private val repository: ChatRepository) : ViewModel() {
     fun errorShown() = _state.update { it.copy(error = null) }
 
     fun loadConversations() {
+        if (_state.value.isLoadingConversations) return
         viewModelScope.launch {
-            _state.update { it.copy(isLoadingConversations = true) }
+            _state.update { it.copy(isLoadingConversations = true, conversationsFailed = false) }
             when (val result = repository.conversations()) {
                 is ApiResult.Success -> _state.update {
                     it.copy(conversations = result.data, isLoadingConversations = false)
                 }
                 is ApiResult.Error -> _state.update {
-                    it.copy(isLoadingConversations = false, error = result.message)
+                    it.copy(isLoadingConversations = false, conversationsFailed = true, error = result.message)
                 }
             }
         }
     }
 
     fun openConversation(id: Int) {
-        if (id == _state.value.selectedConversationId) return
-        _state.update { it.copy(selectedConversationId = id, messages = emptyList(), isLoadingMessages = true) }
+        if (id == _state.value.selectedConversationId && !_state.value.messagesFailed) return
+        loadMessages(id)
+    }
+
+    /** Tries again to load the open chat after a failure. */
+    fun retryLoadMessages() {
+        _state.value.selectedConversationId?.let { loadMessages(it) }
+    }
+
+    private fun loadMessages(id: Int) {
+        _state.update {
+            it.copy(selectedConversationId = id, messages = emptyList(), isLoadingMessages = true, messagesFailed = false)
+        }
         viewModelScope.launch {
             val result = repository.messages(id)
             // Ignore the result if the user already switched to another chat.
@@ -79,7 +96,9 @@ class ChatViewModel(private val repository: ChatRepository) : ViewModel() {
                 is ApiResult.Success -> _state.update {
                     it.copy(messages = result.data.map(::toChatMessage), isLoadingMessages = false)
                 }
-                is ApiResult.Error -> _state.update { it.copy(isLoadingMessages = false, error = result.message) }
+                is ApiResult.Error -> _state.update {
+                    it.copy(isLoadingMessages = false, messagesFailed = true, error = result.message)
+                }
             }
         }
     }
@@ -89,12 +108,14 @@ class ChatViewModel(private val repository: ChatRepository) : ViewModel() {
      * on the server when the first message is sent, so empty chats don't pile up.
      */
     fun startNewChat() {
-        _state.update { it.copy(selectedConversationId = null, messages = emptyList(), isLoadingMessages = false) }
+        _state.update {
+            it.copy(selectedConversationId = null, messages = emptyList(), isLoadingMessages = false, messagesFailed = false)
+        }
     }
 
     fun sendMessage() {
+        if (!_state.value.canSend) return
         val text = _state.value.input.trim()
-        if (text.isEmpty() || _state.value.isWaitingForReply) return
 
         val pending = ChatMessage(id = nextTempId--, isFromUser = true, text = text, isPending = true)
         _state.update {
@@ -132,6 +153,19 @@ class ChatViewModel(private val repository: ChatRepository) : ViewModel() {
                     restoreAfterFailure(pending, text)
                     _state.update { it.copy(error = result.message) }
                 }
+            }
+        }
+    }
+
+    fun renameConversation(id: Int, title: String) {
+        val newTitle = title.trim()
+        if (newTitle.isEmpty()) return
+        viewModelScope.launch {
+            when (val result = repository.renameConversation(id, newTitle)) {
+                is ApiResult.Success -> _state.update { state ->
+                    state.copy(conversations = state.conversations.map { if (it.id == id) result.data else it })
+                }
+                is ApiResult.Error -> _state.update { it.copy(error = result.message) }
             }
         }
     }

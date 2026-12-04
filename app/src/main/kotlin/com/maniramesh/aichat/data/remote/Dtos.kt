@@ -39,6 +39,11 @@ data class CreateConversationRequest(
 )
 
 @Serializable
+data class RenameConversationRequest(
+    val title: String,
+)
+
+@Serializable
 data class ConversationDto(
     val id: Int,
     val title: String,

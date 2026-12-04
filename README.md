@@ -10,11 +10,14 @@ A ChatGPT-style Android client for the [AI Chat backend](https://github.com/mani
 
 - Register and log in; the JWT is stored with DataStore so you stay logged in
 - Chat screen with message bubbles, a typing indicator while the AI replies, and an input bar at the bottom
-- Sidebar with your previous chats; tap to reopen, trash icon to delete (with confirmation)
+- Sidebar with your previous chats; tap to reopen, or use the ⋮ menu to rename or delete one (deleting asks first)
 - **New chat** button. A chat is saved on the server only once you send its first message, so empty chats don't pile up
 - Chats get titled automatically from their first message
+- **Copy** button under every AI answer; long-press to select part of a message
+- Show/hide toggle on password fields
 - Loading indicators everywhere, readable error messages, and the failed message's text is put back in the input
-- Expired or invalid token → automatically back to the login screen
+- If the chat list or a chat fails to load, a **Retry** button appears instead of a misleading empty screen
+- Expired or invalid token → automatically back to the login screen (a late 401 for an old token never logs out a fresh session)
 - Log out from the sidebar
 - Light and dark theme; on tablets and in landscape the sidebar stays open
 
@@ -48,6 +51,8 @@ api.baseUrl=http://10.0.2.2:8000/
 If you leave it out, the app uses `http://10.0.2.2:8000/`. Sync Gradle after changing it.
 
 > Debug builds allow plain `http://` so you can use a local server. Release builds require `https://`.
+>
+> Renaming chats needs a backend with `PATCH /api/conversations/{id}` (ai-chat-backend 1.1 or newer).
 
 ### 3. Run
 

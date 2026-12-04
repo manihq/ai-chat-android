@@ -4,6 +4,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 
@@ -27,6 +28,12 @@ interface ChatApi {
 
     @GET("api/conversations")
     suspend fun getConversations(): List<ConversationDto>
+
+    @PATCH("api/conversations/{id}")
+    suspend fun renameConversation(
+        @Path("id") id: Int,
+        @Body body: RenameConversationRequest,
+    ): ConversationDto
 
     // 204 No Content has no body, so this returns the raw Response.
     @DELETE("api/conversations/{id}")
