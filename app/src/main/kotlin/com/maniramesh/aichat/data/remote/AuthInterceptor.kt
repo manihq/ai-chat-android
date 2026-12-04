@@ -27,7 +27,7 @@ class AuthInterceptor(private val tokenStore: TokenStore) : Interceptor {
 
         val response = chain.proceed(request)
         if (response.code == 401 && token != null) {
-            runBlocking { tokenStore.clear() }
+            runBlocking { tokenStore.clearIfCurrent(token) }
         }
         return response
     }

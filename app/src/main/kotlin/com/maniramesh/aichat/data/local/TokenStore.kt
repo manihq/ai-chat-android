@@ -35,6 +35,16 @@ class TokenStore(context: Context) {
         dataStore.edit { it.clear() }
     }
 
+    /**
+     * Clears the session only if [token] is still the stored one. A late 401 for an
+     * old token must not log out a user who has since logged in again.
+     */
+    suspend fun clearIfCurrent(token: String) {
+        dataStore.edit {
+            if (it[KEY_TOKEN] == token) it.clear()
+        }
+    }
+
     private companion object {
         val KEY_TOKEN = stringPreferencesKey("access_token")
         val KEY_USER_NAME = stringPreferencesKey("user_name")
